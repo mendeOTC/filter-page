@@ -6,3 +6,5 @@ The approval page and update file for the Filter app, served by GitHub Pages.
 - `update.json` and `Filter-<version>.apk` – where the app looks for its updates. Updates only install if they are signed with the app's own key.
 
 The app's code is kept in a separate private repository.
+
+Published at https://mendeotc.github.io/filter-page/
