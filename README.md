@@ -7,4 +7,4 @@ The approval page and update file for the Filter app, served by GitHub Pages.
 
 The app's code is kept in a separate private repository.
 
-Published at https://mendeotc.github.io/filter-page/
+Published at https://mendeotc.github.io/filter-page/ (repository name must stay lowercase: filter-page)
