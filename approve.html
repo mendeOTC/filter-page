@@ -43,7 +43,7 @@ button:disabled{opacity:.5}
  <div class="msg" id="msg"></div>
 </div>
 <script>
-// Filter 3.1 approval page. Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// Filter 3.2 approval page. Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
 // keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
 // relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
 const q=new URLSearchParams(location.hash.slice(1));
@@ -65,12 +65,29 @@ function sched(str){
  return m.map((v,i)=>DAY3[i]+' '+limFmt(v)).join(' \u00b7 ');
 }
 function dateText(day){const d=new Date(+day*86400000);return DAY3[(d.getUTCDay()+6)%7]+' '+d.getUTCDate()+' '+MON[d.getUTCMonth()];}
+// 3.2: only what changes, day by day: "Sunday: 1 h 15 min (now 1 h)" (same wording as the app).
+const DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+function changes(oldStr,newStr){
+ const now=(newStr||'').split(',').map(Number),old=oldStr==='-'?null:(oldStr||'').split(',').map(Number);
+ if(now.length!==7||(old&&old.length!==7))return [];
+ const out=[];let i=0;
+ while(i<7){
+  if(old&&old[i]===now[i]){i++;continue;}
+  let j=i;
+  while(j+1<7&&now[j+1]===now[i]&&(!old||(old[j+1]!==now[j+1]&&old[j+1]===old[i])))j++;
+  const days=i===0&&j===6?'Every day':i===j?DAYS[i]:DAY3[i]+'\u2013'+DAY3[j];
+  const was=!old||old[i]===-1?'no limit':old[i]===0?'not allowed':limFmt(old[i]);
+  out.push(days+': '+limFmt(now[i])+' (now '+was+')');
+  i=j+1;
+ }
+ return out;
+}
 function details(){
  if(R.a!=='setlimit')return '';
  const f=R.x.split(';');if(f.length<2)return '';
- let t='Now: '+(f[0]==='-'?'No limit':sched(f[0]))+'\nNew: '+sched(f[1]);
- if(+f[2]>0)t+='\nLimit off until '+dateText(f[2]);
- return t;
+ const lines=changes(f[0],f[1]);
+ if(+f[2]>0)lines.push('Limit off until '+dateText(f[2]));
+ return lines.join('\n');
 }
 function describe(){
  if(R.a==='time')return +R.m>=1440?'No limit on '+R.n+' for the rest of today':fmt(R.m)+' more on '+R.n;
@@ -79,7 +96,11 @@ function describe(){
  if(R.a==='openall')return 'Unlock Filter until it\'s locked again';
  if(R.a==='allowapp')return 'Always allow '+R.n;
  if(R.a==='nolimit')return 'Remove the time limit on '+R.n;
- if(R.a==='setlimit')return 'Change the time limit on '+R.n;
+ if(R.a==='setlimit'){
+  const f=R.x.split(';'),ch=changes(f[0],f[1]);
+  if(!ch.length&&+f[2]>0)return 'Turn off the time limit on '+R.n+' until '+dateText(f[2]);
+  return (f[0]==='-'?'Add a time limit on ':'Change the time limit on ')+R.n;
+ }
  return '';
 }
 async function derive(pin){
