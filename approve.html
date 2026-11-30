@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Filter approval</title>
+<style>
+:root{--bg:#F1F5F4;--card:#FFFFFF;--text:#14262A;--sub:#5B6E72;--accent:#00695C;--red:#B3261E;--line:#E1E8E7;--field:#F4F8F7}
+@media (prefers-color-scheme:dark){:root{--bg:#0D1517;--card:#172225;--text:#E6EFEE;--sub:#9BB0B2;--accent:#00897B;--red:#F19B9B;--line:#26353A;--field:#0F1A1C}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
+.card{max-width:440px;margin:20px auto;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--sub);font-size:14px}
+.ask{font-size:21px;font-weight:600;margin:18px 0 6px}
+.app{color:var(--sub);font-size:13px;word-break:break-all}
+label{display:block;margin:22px 0 8px;color:var(--sub);font-size:14px}
+input{width:100%;font-size:24px;letter-spacing:.3em;text-align:center;padding:14px;border-radius:14px;border:1px solid var(--line);background:var(--field);color:var(--text)}
+button{width:100%;font-size:17px;padding:15px;border-radius:16px;margin-top:12px;font-weight:600;cursor:pointer}
+.ok{background:var(--accent);color:#fff;border:0}
+.no{background:transparent;color:var(--red);border:1px solid var(--red)}
+button:disabled{opacity:.5}
+.msg{margin-top:16px;font-weight:600;min-height:1.4em}
+.err{color:var(--red)}
+.done{font-size:19px}
+</style>
+</head>
+<body>
+<div class="card" id="card">
+ <h1>Filter request</h1>
+ <div class="sub" id="when"></div>
+ <div class="ask" id="ask">…</div>
+ <div class="app" id="app"></div>
+ <label for="pin">Your Filter PIN (it stays on this phone)</label>
+ <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+ <button class="ok" id="yes">Approve</button>
+ <button class="no" id="no">Decline</button>
+ <div class="msg" id="msg"></div>
+</div>
+<script>
+// Filter 2.9 approval page. Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
+// relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
+const q=new URLSearchParams(location.hash.slice(1));
+const R={id:q.get('r')||'',a:q.get('a')||'',p:q.get('p')||'',m:q.get('m')||'0',e:q.get('e')||'0',n:q.get('n')||'',s:q.get('s')||'',k:q.get('k')||''};
+const $=id=>document.getElementById(id);
+const te=new TextEncoder();
+function b64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
+function b64(bytes){let s='';bytes.forEach(b=>s+=String.fromCharCode(b));return btoa(s);}
+function b64url(bytes){return b64(bytes).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function hex(bytes){return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');}
+function fmt(min){min=+min;if(min<60)return min+' min';const h=Math.floor(min/60),m=min%60;return m?h+' h '+m+' min':h+' h';}
+function describe(){
+ if(R.a==='time')return +R.m>=1440?'No limit on '+R.n+' for the rest of today':fmt(R.m)+' more on '+R.n;
+ if(R.a==='unlockapp')return 'Unlock '+R.n+' now';
+ if(R.a==='open5')return 'Unlock Filter for 5 minutes';
+ if(R.a==='openall')return 'Unlock Filter until it\'s locked again';
+ if(R.a==='allowapp')return 'Always allow '+R.n;
+ if(R.a==='nolimit')return 'Remove the time limit on '+R.n;
+ return '';
+}
+async function derive(pin){
+ const base=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveBits']);
+ return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:b64u(R.s),iterations:120000},base,256));
+}
+async function hmac(key,msg){
+ const k=await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ return new Uint8Array(await crypto.subtle.sign('HMAC',k,te.encode(msg)));
+}
+async function sha(msg){return new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(msg)));}
+async function answer(decision){
+ const pin=$('pin').value.trim(),msg=$('msg');msg.className='msg';
+ if(pin.length<4){msg.textContent='Type your Filter PIN first.';msg.className='msg err';return;}
+ $('yes').disabled=$('no').disabled=true;msg.textContent='Checking…';
+ try{
+  const key=await derive(pin);
+  if(hex(await hmac(key,'pin-check')).slice(0,2)!==R.k){msg.textContent='Wrong PIN. Try again.';msg.className='msg err';$('pin').value='';$('yes').disabled=$('no').disabled=false;return;}
+  const topic='flt'+hex(await sha('filter-topic|'+b64(key))).slice(0,32);
+  const mac=b64url(await hmac(key,['v1',R.id,R.a,R.p,R.m,R.e,R.n,decision].join('|'))).slice(0,22);
+  const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body:['v1',R.id,decision,mac].join('|')});
+  if(!r.ok)throw new Error('relay '+r.status);
+  $('pin').value='';
+  $('card').innerHTML='<h1>'+(decision==='ok'?'Approved ✓':'Declined')+'</h1><p class="done">'+(decision==='ok'?'Their phone will unlock in a few seconds (Filter checks while the request screen is open, and every 30 seconds otherwise).':'Their phone will show that the request was declined.')+'</p>';
+ }catch(e){msg.textContent='Could not send. Check your internet connection and try again.';msg.className='msg err';$('yes').disabled=$('no').disabled=false;}
+}
+(function(){
+ const d=describe();
+ if(!R.id||!d||!R.s||!R.k){$('card').innerHTML='<h1>Filter request</h1><p class="err">This link is incomplete. Ask them to send the request again.</p>';return;}
+ const left=Math.round((+R.e-Date.now()/1000)/60);
+ if(left<0){$('card').innerHTML='<h1>Request expired</h1><p>Requests last 30 minutes. Ask them to send a new one.</p>';return;}
+ $('ask').textContent=d+'?';
+ $('app').textContent=R.p&&R.p!=='-'?R.p:'';
+ $('when').textContent='Expires in '+left+' min';
+ $('yes').onclick=()=>answer('ok');$('no').onclick=()=>answer('no');
+ $('pin').addEventListener('keydown',ev=>{if(ev.key==='Enter')answer('ok');});
+})();
+</script>
+</body>
+</html>
