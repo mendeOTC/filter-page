@@ -43,7 +43,7 @@ button:disabled{opacity:.5}
  <div class="msg" id="msg"></div>
 </div>
 <script>
-// Filter 3.2 approval page. Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// Filter 3.3 approval page. Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
 // keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
 // relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
 const q=new URLSearchParams(location.hash.slice(1));
@@ -82,10 +82,22 @@ function changes(oldStr,newStr){
  }
  return out;
 }
+// 3.3: the late-night limit ("start,end,cap" in minutes, or "-"), worded like the app.
+function hourText(min){min=+min;const h=Math.floor(min/60),m=min%60,ap=h<12?'AM':'PM',hh=h%12===0?12:h%12;return hh+(m?':'+String(m).padStart(2,'0'):'')+' '+ap;}
+function parseNight(s){if(!s||s==='-')return null;const a=s.split(',').map(Number);return a.length===3?{start:a[0],end:a[1],cap:a[2]}:null;}
+function rangeText(n){return hourText(n.start)+'\u2013'+hourText(n.end);}
+function nightChange(o,n){
+ if(!o&&!n)return '';
+ if(!n)return 'Late night: no limit (now '+limFmt(o.cap)+', '+rangeText(o)+')';
+ if(o&&o.start===n.start&&o.end===n.end&&o.cap===n.cap)return '';
+ const was=!o?'no limit':limFmt(o.cap)+(o.start===n.start&&o.end===n.end?'':', '+rangeText(o));
+ return 'Late night '+rangeText(n)+': '+limFmt(n.cap)+' (now '+was+')';
+}
 function details(){
  if(R.a!=='setlimit')return '';
  const f=R.x.split(';');if(f.length<2)return '';
  const lines=changes(f[0],f[1]);
+ if(f.length>4){const nc=nightChange(parseNight(f[3]),parseNight(f[4]));if(nc)lines.push(nc);}
  if(+f[2]>0)lines.push('Limit off until '+dateText(f[2]));
  return lines.join('\n');
 }
@@ -98,6 +110,7 @@ function describe(){
  if(R.a==='nolimit')return 'Remove the time limit on '+R.n;
  if(R.a==='setlimit'){
   const f=R.x.split(';'),ch=changes(f[0],f[1]);
+  if(f.length>4&&nightChange(parseNight(f[3]),parseNight(f[4])))ch.push('night');
   if(!ch.length&&+f[2]>0)return 'Turn off the time limit on '+R.n+' until '+dateText(f[2]);
   return (f[0]==='-'?'Add a time limit on ':'Change the time limit on ')+R.n;
  }
