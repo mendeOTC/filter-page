@@ -1,1 +1,1 @@
-{"version": "3.7", "apk": "Filter-3.7.apk", "size": 797725, "notes": "New Phone use screen: time in each app by hour, with past days (up to 30). Date and time settings are no longer locked."}
+{"version": "3.8", "apk": "Filter-3.8.apk", "size": 806059, "notes": "Fixes the crash in light mode. Cleaner look, settings in the menu (top left), and Phone use with Today, 7 days, 30 days and All time, colored by app."}
