@@ -94,6 +94,7 @@ function nightChange(o,n){
  return 'Late night '+rangeText(n)+': '+limFmt(n.cap)+' (now '+was+')';
 }
 function details(){
+ if(R.a==='setmode'){const f=R.x.split('|');return f.length>1?f[1].split('; ').join('\n'):'';}
  if(R.a!=='setlimit')return '';
  const f=R.x.split(';');if(f.length<2)return '';
  const lines=changes(f[0],f[1]);
@@ -110,6 +111,10 @@ function describe(){
  if(R.a==='nolimit')return 'Remove the time limit on '+R.n;
  if(R.a==='opensetting'){const m=+(R.x.split(',')[1]||5);return 'Unlock '+R.n+(m<0?' until it\'s locked again':' for '+fmt(m));}
  if(R.a==='pauseall')return 'Turn off all app time limits until '+dateText(R.x);
+ // 4.0: modes (for example Night mode)
+ if(R.a==='modeoff')return 'End '+R.n+' now';
+ if(R.a==='modetime'){const mn=R.x.split('|')[1]||'the mode';return +R.m>=1440?'No limit on '+R.n+' until '+mn+' ends':fmt(R.m)+' more on '+R.n+' during '+mn;}
+ if(R.a==='setmode'){const f=R.x.split('|');return (f.length>2&&f[2]===''?'Delete ':'Change ')+R.n;}
  if(R.a==='setlimit'){
   const f=R.x.split(';'),ch=changes(f[0],f[1]);
   if(f.length>4&&nightChange(parseNight(f[3]),parseNight(f[4])))ch.push('night');
