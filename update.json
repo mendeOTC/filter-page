@@ -1,1 +1,1 @@
-{"version": "4.1", "apk": "Filter-4.1.apk", "size": 822443, "notes": "Fix: the YouTube website (and other limited sites) now closes when the app's time is up, even while scrolling or watching, and inside other apps."}
+{"version": "4.2", "apk": "Filter-4.2.apk", "size": 822443, "notes": "Fix: a time limit on YouTube Vanced (or ReVanced) now also closes the YouTube website."}
