@@ -27,6 +27,12 @@ button:disabled{opacity:.5}
 .msg{margin-top:16px;font-weight:600;min-height:1.4em}
 .err{color:var(--red)}
 .done{font-size:19px}
+/* 4.3: several things in one request: a list with a tick box each (all ticked at first) */
+.details.list{white-space:normal;padding:4px 14px}
+.item{display:flex;gap:12px;align-items:flex-start;margin:0;padding:12px 0;color:var(--text);font-size:16px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item input{width:22px;height:22px;min-width:22px;margin:2px 0 0;padding:0;accent-color:var(--accent)}
+.item small{display:block;color:var(--sub);font-size:13.5px;white-space:pre-line;margin-top:2px}
 </style>
 </head>
 <body>
@@ -43,7 +49,7 @@ button:disabled{opacity:.5}
  <div class="msg" id="msg"></div>
 </div>
 <script>
-// Filter 3.4 approval page. Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// Filter approval page (4.3: several things in one request). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
 // keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
 // relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
 const q=new URLSearchParams(location.hash.slice(1));
@@ -102,7 +108,13 @@ function details(){
  if(+f[2]>0)lines.push('Limit off until '+dateText(f[2]));
  return lines.join('\n');
 }
+// 4.3: several things in one request. R.x = items "action^app^minutes^name^x" joined by "~".
+const ITEMS=R.a==='multi'?R.x.split('~').map(t=>{const f=t.split('^');return f.length<5?null:{a:f[0],p:f[1],m:f[2],n:f[3],x:f.slice(4).join('^')};}).filter(Boolean):[];
+const CHECK=ITEMS.map(()=>true);
+function itemText(it){const keep=Object.assign({},R);Object.assign(R,it);let d='',t='';try{d=describe();t=details();}finally{Object.assign(R,keep);}return {d,t};}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function describe(){
+ if(R.a==='multi')return ITEMS.length?'Approve these '+ITEMS.length+' things':'';
  if(R.a==='time')return +R.m>=1440?'No limit on '+R.n+' for the rest of today':fmt(R.m)+' more on '+R.n;
  if(R.a==='unlockapp')return 'Unlock '+R.n+' now';
  if(R.a==='open5')return 'Unlock Filter for 5 minutes';
@@ -135,6 +147,8 @@ async function sha(msg){return new Uint8Array(await crypto.subtle.digest('SHA-25
 async function answer(decision){
  const pin=$('pin').value.trim(),msg=$('msg');msg.className='msg';
  if(pin.length<4){msg.textContent='Type your Filter PIN first.';msg.className='msg err';return;}
+ let ticked=ITEMS.length;
+ if(R.a==='multi'&&decision==='ok'){ticked=CHECK.filter(Boolean).length;if(!ticked){msg.textContent='Tick at least one, or tap Decline.';msg.className='msg err';return;}decision='ok:'+CHECK.map(b=>b?'1':'0').join('');}
  $('yes').disabled=$('no').disabled=true;msg.textContent='Checking…';
  try{
   const key=await derive(pin);
@@ -144,7 +158,8 @@ async function answer(decision){
   const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body:['v1',R.id,decision,mac].join('|')});
   if(!r.ok)throw new Error('relay '+r.status);
   $('pin').value='';
-  $('card').innerHTML='<h1>'+(decision==='ok'?'Approved ✓':'Declined')+'</h1><p class="done">'+(decision==='ok'?'Their phone will unlock in a few seconds (Filter checks while the request screen is open, and every 30 seconds otherwise).':'Their phone will show that the request was declined.')+'</p>';
+  const yes=decision==='ok'||decision.startsWith('ok:');
+  $('card').innerHTML='<h1>'+(yes?(R.a==='multi'&&ticked<ITEMS.length?'Approved '+ticked+' of '+ITEMS.length+' ✓':'Approved ✓'):'Declined')+'</h1><p class="done">'+(yes?'Their phone will unlock in a few seconds (Filter checks while the request screen is open, and every 30 seconds otherwise).':'Their phone will show that the request was declined.')+'</p>';
  }catch(e){msg.textContent='Could not send. Check your internet connection and try again.';msg.className='msg err';$('yes').disabled=$('no').disabled=false;}
 }
 (function(){
@@ -153,7 +168,11 @@ async function answer(decision){
  const left=Math.round((+R.e-Date.now()/1000)/60);
  if(left<0){$('card').innerHTML='<h1>Request expired</h1><p>Requests last 30 minutes. Ask them to send a new one.</p>';return;}
  $('ask').textContent=d+'?';
- $('details').textContent=details();
+ if(R.a==='multi'){
+  $('details').className='details list';
+  $('details').innerHTML=ITEMS.map((it,i)=>{const t=itemText(it);const d0=t.d?t.d.charAt(0).toUpperCase()+t.d.slice(1):it.a;
+   return '<label class="item"><input type="checkbox" checked onchange="CHECK['+i+']=this.checked"><span>'+esc(d0)+(t.t?'<small>'+esc(t.t)+'</small>':'')+'</span></label>';}).join('');
+ }else $('details').textContent=details();
  $('app').textContent=R.p&&R.p!=='-'?R.p:'';
  $('when').textContent='Expires in '+left+' min';
  $('yes').onclick=()=>answer('ok');$('no').onclick=()=>answer('no');
