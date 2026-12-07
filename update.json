@@ -1,1 +1,1 @@
-{"version": "4.3", "apk": "Filter-4.3.apk", "size": 830635, "notes": "Fix: the browser no longer closes on other pages. New: ask for several things in one message; they can approve all or only some."}
+{"version": "4.4", "apk": "Filter-4.4.apk", "size": 834731, "notes": "Fix: Notification history in Settings opens again. New: copy the PIN, filter and approvals to another phone with a code (menu > Set up another phone)."}
