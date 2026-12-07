@@ -15,7 +15,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-a
 h1{font-size:22px;margin:0 0 4px}
 .sub{color:var(--sub);font-size:14px}
 .ask{font-size:21px;font-weight:600;margin:18px 0 6px}
-.app{color:var(--sub);font-size:13px;word-break:break-all}
+.app{color:var(--sub);font-size:14px;word-break:break-word}
 .details{margin:10px 0 0;padding:12px 14px;border-radius:14px;background:var(--field);white-space:pre-line;font-size:15px}
 .details:empty{display:none}
 label{display:block;margin:22px 0 8px;color:var(--sub);font-size:14px}
@@ -49,11 +49,11 @@ button:disabled{opacity:.5}
  <div class="msg" id="msg"></div>
 </div>
 <script>
-// Filter approval page (4.3: several things in one request). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// Filter approval page (4.3: several things in one request; 4.6: which phone it is from). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
 // keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
 // relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
 const q=new URLSearchParams(location.hash.slice(1));
-const R={id:q.get('r')||'',a:q.get('a')||'',p:q.get('p')||'',m:q.get('m')||'0',e:q.get('e')||'0',n:q.get('n')||'',x:q.get('x')||'',s:q.get('s')||'',k:q.get('k')||''};
+const R={id:q.get('r')||'',a:q.get('a')||'',p:q.get('p')||'',m:q.get('m')||'0',e:q.get('e')||'0',n:q.get('n')||'',x:q.get('x')||'',d:q.get('d')||'',s:q.get('s')||'',k:q.get('k')||''};
 const $=id=>document.getElementById(id);
 const te=new TextEncoder();
 function b64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
@@ -154,7 +154,7 @@ async function answer(decision){
   const key=await derive(pin);
   if(hex(await hmac(key,'pin-check')).slice(0,2)!==R.k){msg.textContent='Wrong PIN. Try again.';msg.className='msg err';$('pin').value='';$('yes').disabled=$('no').disabled=false;return;}
   const topic='flt'+hex(await sha('filter-topic|'+b64(key))).slice(0,32);
-  const mac=b64url(await hmac(key,['v1',R.id,R.a,R.p,R.m,R.e,R.n].concat(R.x?[R.x]:[]).concat([decision]).join('|'))).slice(0,22);
+  const mac=b64url(await hmac(key,['v1',R.id,R.a,R.p,R.m,R.e,R.n].concat(R.x?[R.x]:[]).concat(R.d?['@'+R.d]:[]).concat([decision]).join('|'))).slice(0,22);
   const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body:['v1',R.id,decision,mac].join('|')});
   if(!r.ok)throw new Error('relay '+r.status);
   $('pin').value='';
@@ -173,7 +173,7 @@ async function answer(decision){
   $('details').innerHTML=ITEMS.map((it,i)=>{const t=itemText(it);const d0=t.d?t.d.charAt(0).toUpperCase()+t.d.slice(1):it.a;
    return '<label class="item"><input type="checkbox" checked onchange="CHECK['+i+']=this.checked"><span>'+esc(d0)+(t.t?'<small>'+esc(t.t)+'</small>':'')+'</span></label>';}).join('');
  }else $('details').textContent=details();
- $('app').textContent=R.p&&R.p!=='-'?R.p:'';
+ $('app').textContent=R.d?'From: '+R.d:(R.p&&R.p!=='-'?R.p:''); // 4.6: which phone it's from
  $('when').textContent='Expires in '+left+' min';
  $('yes').onclick=()=>answer('ok');$('no').onclick=()=>answer('no');
  $('pin').addEventListener('keydown',ev=>{if(ev.key==='Enter')answer('ok');});
