@@ -1,1 +1,1 @@
-{"version": "4.4", "apk": "Filter-4.4.apk", "size": 834731, "notes": "Fix: Notification history in Settings opens again. New: copy the PIN, filter and approvals to another phone with a code (menu > Set up another phone)."}
+{"version": "4.5", "apk": "Filter-4.5.apk", "size": 834731, "notes": "Other phones can now sign in with the approver's number and the PIN to get the same PIN, filter and approver (menu > Sign-in for other phones)."}
