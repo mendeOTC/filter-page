@@ -49,7 +49,7 @@ button:disabled{opacity:.5}
  <div class="msg" id="msg"></div>
 </div>
 <script>
-// Filter approval page (4.3: several things in one request; 4.6: which phone it is from). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// Filter approval page (4.3: several things in one request; 4.6: which phone it is from; 4.7: adding a phone). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
 // keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
 // relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
 const q=new URLSearchParams(location.hash.slice(1));
@@ -100,6 +100,7 @@ function nightChange(o,n){
  return 'Late night '+rangeText(n)+': '+limFmt(n.cap)+' (now '+was+')';
 }
 function details(){
+ if(R.a==='join')return 'That phone signed in to your Filter account. Approving gives it the same PIN, filter and approvals. Only approve a phone you know.';
  if(R.a==='setmode'){const f=R.x.split('|');return f.length>1?f[1].split('; ').join('\n'):'';}
  if(R.a!=='setlimit')return '';
  const f=R.x.split(';');if(f.length<2)return '';
@@ -115,6 +116,7 @@ function itemText(it){const keep=Object.assign({},R);Object.assign(R,it);let d='
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function describe(){
  if(R.a==='multi')return ITEMS.length?'Approve these '+ITEMS.length+' things':'';
+ if(R.a==='join')return 'Add '+R.n+' to Filter (it will use your PIN)';
  if(R.a==='time')return +R.m>=1440?'No limit on '+R.n+' for the rest of today':fmt(R.m)+' more on '+R.n;
  if(R.a==='unlockapp')return 'Unlock '+R.n+' now';
  if(R.a==='open5')return 'Unlock Filter for 5 minutes';
@@ -135,9 +137,26 @@ function describe(){
  }
  return '';
 }
-async function derive(pin){
+async function derive(pin,salt){
  const base=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveBits']);
- return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:b64u(R.s),iterations:120000},base,256));
+ return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:salt||b64u(R.s),iterations:120000},base,256));
+}
+function cat(a,b){const r=new Uint8Array(a.length+b.length);r.set(a,0);r.set(b,a.length);return r;}
+// 4.7: adding a phone. Its own PIN key (the PIN with that phone's salt) is sent locked to that phone alone: ECDH P-256 with
+// the phone's public key, then AES-GCM. Only that phone can open it; the relay and the link can't.
+async function joinAnswer(pin,decision){
+ const f=R.x.split('|');if(f.length<3)throw new Error('bad link');
+ if(decision!=='ok')return {topic:f[2],body:['join',R.id,'no'].join('|')};
+ const key=await derive(pin,b64u(f[0]));
+ const eph=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+ const dev=await crypto.subtle.importKey('raw',b64u(f[1]),{name:'ECDH',namedCurve:'P-256'},false,[]);
+ const shared=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:dev},eph.privateKey,256));
+ const kb=new Uint8Array(await crypto.subtle.digest('SHA-256',cat(te.encode('filter-join|'),shared)));
+ const ak=await crypto.subtle.importKey('raw',kb,'AES-GCM',false,['encrypt']);
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},ak,key));
+ const ephRaw=new Uint8Array(await crypto.subtle.exportKey('raw',eph.publicKey));
+ return {topic:f[2],body:['join',R.id,'ok',b64url(ephRaw),b64url(cat(iv,ct))].join('|')};
 }
 async function hmac(key,msg){
  const k=await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign']);
@@ -153,6 +172,14 @@ async function answer(decision){
  try{
   const key=await derive(pin);
   if(hex(await hmac(key,'pin-check')).slice(0,2)!==R.k){msg.textContent='Wrong PIN. Try again.';msg.className='msg err';$('pin').value='';$('yes').disabled=$('no').disabled=false;return;}
+  if(R.a==='join'){
+   const j=await joinAnswer(pin,decision);
+   const r=await fetch('https://ntfy.sh/'+j.topic,{method:'POST',body:j.body});
+   if(!r.ok)throw new Error('relay '+r.status);
+   $('pin').value='';
+   $('card').innerHTML='<h1>'+(decision==='ok'?'Phone added ✓':'Declined')+'</h1><p class="done">'+(decision==='ok'?'That phone now uses your PIN. It finishes by itself in a few seconds.':'That phone was not added.')+'</p>';
+   return;
+  }
   const topic='flt'+hex(await sha('filter-topic|'+b64(key))).slice(0,32);
   const mac=b64url(await hmac(key,['v1',R.id,R.a,R.p,R.m,R.e,R.n].concat(R.x?[R.x]:[]).concat(R.d?['@'+R.d]:[]).concat([decision]).join('|'))).slice(0,22);
   const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body:['v1',R.id,decision,mac].join('|')});
