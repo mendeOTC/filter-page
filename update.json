@@ -1,1 +1,1 @@
-{"version": "4.7", "apk": "Filter-4.7.apk", "size": 842923, "notes": "Sign-in no longer needs the PIN. A phone that signs in gets the same PIN after one approval from the approver."}
+{"version": "4.8", "apk": "Filter-4.8.apk", "size": 842923, "notes": "Signing in on another phone needs no PIN and no approval: it's protected right away, and the PIN comes with its first approval."}
