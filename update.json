@@ -1,1 +1,1 @@
-{"version": "4.9", "apk": "Filter-4.9.apk", "size": 842923, "notes": "From now on, installing a new version of Filter needs the PIN (or an approval), so no update can take protection away without it."}
+{"version": "5.0", "apk": "Filter-5.0.apk", "size": 842923, "notes": "Updates from inside Filter install with no PIN again, unless an update would turn protection off (then it needs the PIN)."}
