@@ -1,1 +1,1 @@
-{"version": "4.8", "apk": "Filter-4.8.apk", "size": 842923, "notes": "Signing in on another phone needs no PIN and no approval: it's protected right away, and the PIN comes with its first approval."}
+{"version": "4.9", "apk": "Filter-4.9.apk", "size": 842923, "notes": "From now on, installing a new version of Filter needs the PIN (or an approval), so no update can take protection away without it."}
