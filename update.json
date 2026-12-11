@@ -1,1 +1,1 @@
-{"version": "5.0", "apk": "Filter-5.0.apk", "size": 842923, "notes": "Updates from inside Filter install with no PIN again, unless an update would turn protection off (then it needs the PIN)."}
+{"version": "5.1", "apk": "Filter-5.1.apk", "size": 842923, "notes": "The approver can now approve with Face ID (one-time setup in Approvals by message). The PIN still works."}

@@ -42,18 +42,19 @@ button:disabled{opacity:.5}
  <div class="ask" id="ask">…</div>
  <div class="app" id="app"></div>
  <div class="details" id="details"></div>
- <label for="pin">Your Filter PIN (it stays on this phone)</label>
+ <button class="ok" id="fid" style="display:none">Approve with Face ID</button>
+ <label for="pin" id="pinlabel">Your Filter PIN (it stays on this phone)</label>
  <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
  <button class="ok" id="yes">Approve</button>
  <button class="no" id="no">Decline</button>
  <div class="msg" id="msg"></div>
 </div>
 <script>
-// Filter approval page (4.3: several things in one request; 4.6: which phone it is from; 4.8: phones added by signing in). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// Filter approval page (4.3: several things in one request; 4.6: which phone it is from; 4.8: phones added by signing in; 5.1: Face ID). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
 // keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
 // relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
 const q=new URLSearchParams(location.hash.slice(1));
-const R={id:q.get('r')||'',a:q.get('a')||'',p:q.get('p')||'',m:q.get('m')||'0',e:q.get('e')||'0',n:q.get('n')||'',x:q.get('x')||'',d:q.get('d')||'',dp:q.get('dp')||'',j:q.get('j')||'',s:q.get('s')||'',k:q.get('k')||''};
+const R={id:q.get('r')||'',a:q.get('a')||'',p:q.get('p')||'',m:q.get('m')||'0',e:q.get('e')||'0',n:q.get('n')||'',x:q.get('x')||'',d:q.get('d')||'',dp:q.get('dp')||'',j:q.get('j')||'',fc:q.get('fc')||'',ft:q.get('ft')||'',s:q.get('s')||'',k:q.get('k')||''};
 const $=id=>document.getElementById(id);
 const te=new TextEncoder();
 function b64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
@@ -100,6 +101,7 @@ function nightChange(o,n){
  return 'Late night '+rangeText(n)+': '+limFmt(n.cap)+' (now '+was+')';
 }
 function details(){
+ if(R.a==='faceid')return 'Type your PIN once. Then Face ID saves a passkey for Filter on this phone, and from then on you can approve with Face ID (the PIN still works).';
  if(R.a==='setmode'){const f=R.x.split('|');return f.length>1?f[1].split('; ').join('\n'):'';}
  if(R.a!=='setlimit')return '';
  const f=R.x.split(';');if(f.length<2)return '';
@@ -115,6 +117,7 @@ function itemText(it){const keep=Object.assign({},R);Object.assign(R,it);let d='
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function describe(){
  if(R.a==='multi')return ITEMS.length?'Approve these '+ITEMS.length+' things':'';
+ if(R.a==='faceid')return 'Set up Face ID for approving requests'+(R.d?' from '+R.d:'');
  if(R.a==='time')return +R.m>=1440?'No limit on '+R.n+' for the rest of today':fmt(R.m)+' more on '+R.n;
  if(R.a==='unlockapp')return 'Unlock '+R.n+' now';
  if(R.a==='open5')return 'Unlock Filter for 5 minutes';
@@ -160,8 +163,48 @@ async function hmac(key,msg){
  return new Uint8Array(await crypto.subtle.sign('HMAC',k,te.encode(msg)));
 }
 async function sha(msg){return new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(msg)));}
+// 5.1: Face ID (a passkey on this phone, made once with the PIN). The request is signed by Face ID (WebAuthn) and sent to
+// the phone's Face ID topic; the phone checks the signature with the passkey's public key. The PIN never comes into it.
+function signedText(decision){return ['v1',R.id,R.a,R.p,R.m,R.e,R.n].concat(R.x?[R.x]:[]).concat(R.d?['@'+R.d]:[]).concat([decision]).join('|');}
+function done(decision,ticked){
+ const yes=decision==='ok'||decision.startsWith('ok:');
+ $('card').innerHTML='<h1>'+(yes?(R.a==='multi'&&ticked<ITEMS.length?'Approved '+ticked+' of '+ITEMS.length+' ✓':'Approved ✓'):'Declined')+'</h1><p class="done">'+(yes?'Their phone will unlock in a few seconds (Filter checks while the request screen is open, and every 30 seconds otherwise).':'Their phone will show that the request was declined.')+'</p>';
+}
+async function faceAnswer(decision){
+ const msg=$('msg');msg.className='msg';
+ let ticked=ITEMS.length;
+ if(R.a==='multi'&&decision==='ok'){ticked=CHECK.filter(Boolean).length;if(!ticked){msg.textContent='Tick at least one, or tap Decline.';msg.className='msg err';return;}decision='ok:'+CHECK.map(b=>b?'1':'0').join('');}
+ $('yes').disabled=$('no').disabled=$('fid').disabled=true;msg.textContent='Waiting for Face ID…';
+ try{
+  const challenge=await sha(signedText(decision));
+  const cred=await navigator.credentials.get({publicKey:{challenge,rpId:location.hostname,allowCredentials:[{type:'public-key',id:b64u(R.fc)}],userVerification:'required',timeout:60000}});
+  const a=cred.response;
+  const body=['v2',R.id,decision,b64url(new Uint8Array(a.authenticatorData)),b64url(new Uint8Array(a.clientDataJSON)),b64url(new Uint8Array(a.signature))].join('|');
+  const r=await fetch('https://ntfy.sh/'+R.ft,{method:'POST',body});
+  if(!r.ok)throw new Error('relay '+r.status);
+  done(decision,ticked);
+ }catch(e){
+  msg.textContent=e&&e.name==='NotAllowedError'?'Face ID was cancelled. Try again, or type the PIN.':'Could not finish with Face ID. Try again, or type the PIN.';
+  msg.className='msg err';$('yes').disabled=$('no').disabled=$('fid').disabled=false;
+ }
+}
+// The one-time setup: a passkey for this site, saved on this phone; its public key goes to Filter in the PIN-signed answer.
+async function makePasskey(){
+ const cred=await navigator.credentials.create({publicKey:{
+  rp:{id:location.hostname,name:'Filter'},
+  user:{id:crypto.getRandomValues(new Uint8Array(16)),name:'Filter approvals'+(R.d?' ('+R.d+')':''),displayName:'Filter approvals'+(R.d?' ('+R.d+')':'')},
+  challenge:crypto.getRandomValues(new Uint8Array(32)),
+  pubKeyCredParams:[{type:'public-key',alg:-7}],
+  authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},
+  attestation:'none',timeout:60000}});
+ const spki=new Uint8Array(cred.response.getPublicKey());
+ if(cred.response.getPublicKeyAlgorithm&&cred.response.getPublicKeyAlgorithm()!==-7)throw new Error('alg');
+ const point=spki.slice(spki.length-65);if(point[0]!==4)throw new Error('key');
+ return 'fid:'+b64url(new Uint8Array(cred.rawId))+':'+b64url(point);
+}
 async function answer(decision){
  const pin=$('pin').value.trim(),msg=$('msg');msg.className='msg';
+ if(pin.length<4&&R.fc&&R.ft&&R.a!=='faceid')return faceAnswer(decision);
  if(pin.length<4){msg.textContent='Type your Filter PIN first.';msg.className='msg err';return;}
  let ticked=ITEMS.length;
  if(R.a==='multi'&&decision==='ok'){ticked=CHECK.filter(Boolean).length;if(!ticked){msg.textContent='Tick at least one, or tap Decline.';msg.className='msg err';return;}decision='ok:'+CHECK.map(b=>b?'1':'0').join('');}
@@ -170,6 +213,7 @@ async function answer(decision){
   const main=await derive(pin);
   if(hex(await hmac(main,'pin-check')).slice(0,2)!==R.k){msg.textContent='Wrong PIN. Try again.';msg.className='msg err';$('pin').value='';$('yes').disabled=$('no').disabled=false;return;}
   const key=R.dp?await hmac(main,'filter-device|'+R.dp):main; // 4.8: a phone added by signing in: its own key
+  if(R.a==='faceid'&&decision==='ok'){msg.textContent='Now Face ID…';try{decision=await makePasskey();}catch(e){msg.textContent='Face ID wasn\'t set up ('+(e&&e.name==='NotAllowedError'?'cancelled':'not available here')+'). Try again in Safari.';msg.className='msg err';$('yes').disabled=$('no').disabled=false;return;}}
   if(R.j&&!R.dp)throw new Error('bad link');
   const topic=R.j?R.j:'flt'+hex(await sha('filter-topic|'+b64(key))).slice(0,32);
   const mac=b64url(await hmac(key,['v1',R.id,R.a,R.p,R.m,R.e,R.n].concat(R.x?[R.x]:[]).concat(R.d?['@'+R.d]:[]).concat([decision]).join('|'))).slice(0,22);
@@ -177,8 +221,8 @@ async function answer(decision){
   const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body});
   if(!r.ok)throw new Error('relay '+r.status);
   $('pin').value='';
-  const yes=decision==='ok'||decision.startsWith('ok:');
-  $('card').innerHTML='<h1>'+(yes?(R.a==='multi'&&ticked<ITEMS.length?'Approved '+ticked+' of '+ITEMS.length+' ✓':'Approved ✓'):'Declined')+'</h1><p class="done">'+(yes?'Their phone will unlock in a few seconds (Filter checks while the request screen is open, and every 30 seconds otherwise).':'Their phone will show that the request was declined.')+'</p>';
+  if(decision.startsWith('fid:')){$('card').innerHTML='<h1>Face ID is set up ✓</h1><p class="done">From now on, tap “Approve with Face ID” on this phone. The PIN still works too.</p>';return;}
+  done(decision,ticked);
  }catch(e){msg.textContent='Could not send. Check your internet connection and try again.';msg.className='msg err';$('yes').disabled=$('no').disabled=false;}
 }
 (function(){
@@ -195,6 +239,7 @@ async function answer(decision){
  $('app').textContent=R.d?'From: '+R.d:(R.p&&R.p!=='-'?R.p:''); // 4.6: which phone it's from
  $('when').textContent='Expires in '+left+' min';
  $('yes').onclick=()=>answer('ok');$('no').onclick=()=>answer('no');
+ if(R.fc&&R.ft&&R.a!=='faceid'){$('fid').style.display='block';$('fid').onclick=()=>faceAnswer('ok');$('pinlabel').textContent='Or use your Filter PIN';$('yes').textContent='Approve with PIN';$('yes').className='no';$('yes').style.color='var(--accent)';$('yes').style.borderColor='var(--accent)';}
  $('pin').addEventListener('keydown',ev=>{if(ev.key==='Enter')answer('ok');});
 })();
 </script>
