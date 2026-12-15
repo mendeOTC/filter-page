@@ -24,6 +24,7 @@ button{width:100%;font-size:17px;padding:15px;border-radius:16px;margin-top:12px
 .ok{background:var(--accent);color:#fff;border:0}
 .no{background:transparent;color:var(--red);border:1px solid var(--red)}
 button:disabled{opacity:.5}
+.link{background:transparent;border:0;color:var(--sub);font-weight:500;font-size:15px;padding:10px;margin-top:6px}
 .msg{margin-top:16px;font-weight:600;min-height:1.4em}
 .err{color:var(--red)}
 .done{font-size:19px}
@@ -42,15 +43,15 @@ button:disabled{opacity:.5}
  <div class="ask" id="ask">…</div>
  <div class="app" id="app"></div>
  <div class="details" id="details"></div>
- <button class="ok" id="fid" style="display:none">Approve with Face ID</button>
  <label for="pin" id="pinlabel">Your Filter PIN (it stays on this phone)</label>
  <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
  <button class="ok" id="yes">Approve</button>
  <button class="no" id="no">Decline</button>
+ <button class="link" id="usepin" style="display:none">Use PIN instead</button>
  <div class="msg" id="msg"></div>
 </div>
 <script>
-// Filter approval page (4.3: several things in one request; 4.6: which phone it is from; 4.8: phones added by signing in; 5.1: Face ID). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
+// Filter approval page (4.3: several things in one request; 4.6: which phone it is from; 4.8: phones added by signing in; 5.1: Face ID; 5.1.1: Face ID opens by itself). Nothing is stored and the PIN never leaves this page: it is turned into the same key Filter
 // keeps (PBKDF2-SHA256, 120000 rounds, Filter's salt), which signs the answer. Only "v1|id|ok/no|signature" is sent to the
 // relay, under a topic that only that key gives. Changing anything in the link makes the signature fail on the phone.
 const q=new URLSearchParams(location.hash.slice(1));
@@ -163,6 +164,24 @@ async function hmac(key,msg){
  return new Uint8Array(await crypto.subtle.sign('HMAC',k,te.encode(msg)));
 }
 async function sha(msg){return new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(msg)));}
+// 5.1.1: the same SHA-256, worked out on the spot, so Face ID starts the moment it's asked for (nothing to wait for first).
+const K=[],H0=[];(function(){const fr=x=>(x-Math.floor(x))*4294967296|0;for(let n=2,i=0;i<64;n++){let p=true;for(let d=2;d*d<=n;d++)if(n%d===0){p=false;break;}if(p){if(i<8)H0[i]=fr(Math.sqrt(n));K[i++]=fr(Math.cbrt(n));}}})();
+function sha256(m){
+ const l=m.length,nb=((l+9+63)>>6)<<6,b=new Uint8Array(nb),w=new Uint32Array(64),H=H0.slice(),bits=l*8;
+ b.set(m);b[l]=0x80;b[nb-4]=bits>>>24;b[nb-3]=bits>>>16;b[nb-2]=bits>>>8;b[nb-1]=bits;
+ for(let o=0;o<nb;o+=64){
+  for(let i=0;i<16;i++)w[i]=b[o+4*i]<<24|b[o+4*i+1]<<16|b[o+4*i+2]<<8|b[o+4*i+3];
+  for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2];w[i]=((x>>>7|x<<25)^(x>>>18|x<<14)^x>>>3)+((y>>>17|y<<15)^(y>>>19|y<<13)^y>>>10)+w[i-7]+w[i-16];}
+  let a=H[0],c1=H[1],c2=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
+  for(let i=0;i<64;i++){
+   const t1=h+((e>>>6|e<<26)^(e>>>11|e<<21)^(e>>>25|e<<7))+(e&f^~e&g)+K[i]+w[i]|0;
+   const t2=((a>>>2|a<<30)^(a>>>13|a<<19)^(a>>>22|a<<10))+(a&c1^a&c2^c1&c2)|0;
+   h=g;g=f;f=e;e=d+t1|0;d=c2;c2=c1;c1=a;a=t1+t2|0;
+  }
+  H[0]=H[0]+a|0;H[1]=H[1]+c1|0;H[2]=H[2]+c2|0;H[3]=H[3]+d|0;H[4]=H[4]+e|0;H[5]=H[5]+f|0;H[6]=H[6]+g|0;H[7]=H[7]+h|0;
+ }
+ const out=new Uint8Array(32);H.forEach((v,i)=>{out[4*i]=v>>>24;out[4*i+1]=v>>>16;out[4*i+2]=v>>>8;out[4*i+3]=v;});return out;
+}
 // 5.1: Face ID (a passkey on this phone, made once with the PIN). The request is signed by Face ID (WebAuthn) and sent to
 // the phone's Face ID topic; the phone checks the signature with the passkey's public key. The PIN never comes into it.
 function signedText(decision){return ['v1',R.id,R.a,R.p,R.m,R.e,R.n].concat(R.x?[R.x]:[]).concat(R.d?['@'+R.d]:[]).concat([decision]).join('|');}
@@ -170,23 +189,32 @@ function done(decision,ticked){
  const yes=decision==='ok'||decision.startsWith('ok:');
  $('card').innerHTML='<h1>'+(yes?(R.a==='multi'&&ticked<ITEMS.length?'Approved '+ticked+' of '+ITEMS.length+' ✓':'Approved ✓'):'Declined')+'</h1><p class="done">'+(yes?'Their phone will unlock in a few seconds (Filter checks while the request screen is open, and every 30 seconds otherwise).':'Their phone will show that the request was declined.')+'</p>';
 }
-async function faceAnswer(decision){
+// 5.1.1: Face ID opens by itself when the link is opened (auto): the iPhone's own box with "Continue" is the yes. It asks only
+// for the passkey saved on this phone ("internal"), so the iPhone doesn't first ask which kind of passkey or another device.
+const FACE=!!(R.fc&&R.ft&&R.a!=='faceid');let usePin=!FACE,busy=false;
+function faceAnswer(decision,auto){
+ if(busy)return;
  const msg=$('msg');msg.className='msg';
  let ticked=ITEMS.length;
  if(R.a==='multi'&&decision==='ok'){ticked=CHECK.filter(Boolean).length;if(!ticked){msg.textContent='Tick at least one, or tap Decline.';msg.className='msg err';return;}decision='ok:'+CHECK.map(b=>b?'1':'0').join('');}
- $('yes').disabled=$('no').disabled=$('fid').disabled=true;msg.textContent='Waiting for Face ID…';
- try{
-  const challenge=await sha(signedText(decision));
-  const cred=await navigator.credentials.get({publicKey:{challenge,rpId:location.hostname,allowCredentials:[{type:'public-key',id:b64u(R.fc)}],userVerification:'required',timeout:60000}});
+ let p;
+ try{p=navigator.credentials.get({publicKey:{challenge:sha256(te.encode(signedText(decision))),rpId:location.hostname,allowCredentials:[{type:'public-key',id:b64u(R.fc),transports:['internal']}],userVerification:'required',timeout:60000}});}
+ catch(e){p=Promise.reject(e);}
+ busy=true;$('yes').disabled=$('no').disabled=true;
+ msg.textContent=auto?'To approve, tap Continue and look at the phone. To decline or change something, close that box.':'Waiting for Face ID…';
+ return Promise.resolve(p).then(async cred=>{
+  msg.textContent='Sending…';
   const a=cred.response;
   const body=['v2',R.id,decision,b64url(new Uint8Array(a.authenticatorData)),b64url(new Uint8Array(a.clientDataJSON)),b64url(new Uint8Array(a.signature))].join('|');
   const r=await fetch('https://ntfy.sh/'+R.ft,{method:'POST',body});
   if(!r.ok)throw new Error('relay '+r.status);
   done(decision,ticked);
- }catch(e){
-  msg.textContent=e&&e.name==='NotAllowedError'?'Face ID was cancelled. Try again, or type the PIN.':'Could not finish with Face ID. Try again, or type the PIN.';
-  msg.className='msg err';$('yes').disabled=$('no').disabled=$('fid').disabled=false;
- }
+ }).catch(e=>{
+  busy=false;$('yes').disabled=$('no').disabled=false;
+  if(auto&&e&&e.name==='NotAllowedError'){msg.textContent='';return;}
+  msg.textContent=e&&e.name==='NotAllowedError'?'Face ID was cancelled. Try again, or use the PIN.':'Could not finish with Face ID. Try again, or use the PIN.';
+  msg.className='msg err';
+ });
 }
 // The one-time setup: a passkey for this site, saved on this phone; its public key goes to Filter in the PIN-signed answer.
 async function makePasskey(){
@@ -204,7 +232,7 @@ async function makePasskey(){
 }
 async function answer(decision){
  const pin=$('pin').value.trim(),msg=$('msg');msg.className='msg';
- if(pin.length<4&&R.fc&&R.ft&&R.a!=='faceid')return faceAnswer(decision);
+ if(!usePin)return faceAnswer(decision);
  if(pin.length<4){msg.textContent='Type your Filter PIN first.';msg.className='msg err';return;}
  let ticked=ITEMS.length;
  if(R.a==='multi'&&decision==='ok'){ticked=CHECK.filter(Boolean).length;if(!ticked){msg.textContent='Tick at least one, or tap Decline.';msg.className='msg err';return;}decision='ok:'+CHECK.map(b=>b?'1':'0').join('');}
@@ -221,7 +249,7 @@ async function answer(decision){
   const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body});
   if(!r.ok)throw new Error('relay '+r.status);
   $('pin').value='';
-  if(decision.startsWith('fid:')){$('card').innerHTML='<h1>Face ID is set up ✓</h1><p class="done">From now on, tap “Approve with Face ID” on this phone. The PIN still works too.</p>';return;}
+  if(decision.startsWith('fid:')){$('card').innerHTML='<h1>Face ID is set up ✓</h1><p class="done">From now on, when you open a request, tap Continue and look at the phone. The PIN still works too.</p>';return;}
   done(decision,ticked);
  }catch(e){msg.textContent='Could not send. Check your internet connection and try again.';msg.className='msg err';$('yes').disabled=$('no').disabled=false;}
 }
@@ -239,7 +267,11 @@ async function answer(decision){
  $('app').textContent=R.d?'From: '+R.d:(R.p&&R.p!=='-'?R.p:''); // 4.6: which phone it's from
  $('when').textContent='Expires in '+left+' min';
  $('yes').onclick=()=>answer('ok');$('no').onclick=()=>answer('no');
- if(R.fc&&R.ft&&R.a!=='faceid'){$('fid').style.display='block';$('fid').onclick=()=>faceAnswer('ok');$('pinlabel').textContent='Or use your Filter PIN';$('yes').textContent='Approve with PIN';$('yes').className='no';$('yes').style.color='var(--accent)';$('yes').style.borderColor='var(--accent)';}
+ if(FACE){ // Face ID set up: no PIN box unless asked for; Face ID opens by itself
+  $('pin').style.display=$('pinlabel').style.display='none';$('usepin').style.display='block';
+  $('usepin').onclick=()=>{usePin=true;$('pin').style.display=$('pinlabel').style.display='';$('usepin').style.display='none';$('yes').textContent='Approve with PIN';$('no').textContent='Decline with PIN';$('msg').textContent='';$('msg').className='msg';$('pin').focus();};
+  setTimeout(()=>faceAnswer('ok',true),400);
+ }
  $('pin').addEventListener('keydown',ev=>{if(ev.key==='Enter')answer('ok');});
 })();
 </script>
