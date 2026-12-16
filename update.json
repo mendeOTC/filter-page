@@ -1,1 +1,1 @@
-{"version": "5.2", "apk": "Filter-5.2.apk", "size": 900337, "notes": "Wi-Fi sign-in: opens a plane or hotel Wi-Fi sign-in page (or the link it gives you, like JetBlue) inside Filter, only until you are signed in."}
+{"version": "5.3", "apk": "Filter-5.3.apk", "size": 900337, "notes": "Wi-Fi sign-in only opens the Wi-Fi's own sign-in site, so links from online can't be pasted in."}
